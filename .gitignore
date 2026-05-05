@@ -1,0 +1,26 @@
+node_modules
+.next
+out
+dist
+.env
+.env.local
+.env.production.local
+.env.development.local
+.DS_Store
+*.log
+npm-debug.log*
+.vercel
+.turbo
+.idea
+.vscode
+.tmp
+tmp
+storage/uploads
+storage/jobs
+storage/exports
+*.tsbuildinfo
+tsconfig.tsbuildinfo
+
+# test plans, screenshots, scratch notes (devin testing artifacts)
+test-plan.md
+screencasts/
