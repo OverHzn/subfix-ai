@@ -24,7 +24,12 @@ export async function POST(req: NextRequest, { params }: { params: { jobId: stri
 
   if (body.action === "cancel") {
     cancelJob(job.id);
-    await patchJob(job.id, { status: "paused" });
+    // Only flip to "paused" if the job is still active. Cancelling a job
+    // that has already finished (done/failed) shouldn't rewrite the
+    // terminal status.
+    if (job.status === "queued" || job.status === "processing") {
+      await patchJob(job.id, { status: "paused" });
+    }
     return NextResponse.json({ ok: true });
   }
 

@@ -13,7 +13,15 @@ function isAbortError(err: unknown): boolean {
   return name === "AbortError";
 }
 
-const ACTIVE: Map<string, AbortController> = new Map();
+// Back the active-controllers map on globalThis so that Next.js dev-mode
+// hot reloads don't accidentally produce two separate maps (one used by the
+// route that started the job, another used by the route handling cancel).
+declare global {
+  // eslint-disable-next-line no-var
+  var __subfix_active_jobs__: Map<string, AbortController> | undefined;
+}
+const ACTIVE: Map<string, AbortController> =
+  globalThis.__subfix_active_jobs__ ?? (globalThis.__subfix_active_jobs__ = new Map());
 
 export function isJobActive(id: string): boolean {
   return ACTIVE.has(id);
@@ -41,6 +49,14 @@ export function summarizeLanguages(blocks: SubtitleBlock[]): JobLanguageSummary 
 }
 
 export async function runJob(id: string, cfg: ModeConfig): Promise<void> {
+  // Refuse to start a parallel runner for the same job — otherwise the
+  // second runner would overwrite the AbortController in ACTIVE and the
+  // first runner becomes uncancellable.
+  if (ACTIVE.has(id)) {
+    console.warn("[runner] runJob skipped — job already active:", id);
+    return;
+  }
+
   const job = await getJob(id);
   if (!job) throw new Error(`Unknown job ${id}`);
 
@@ -93,6 +109,12 @@ export async function runJob(id: string, cfg: ModeConfig): Promise<void> {
       throw e;
     }
 
+    // Belt-and-braces: even if the abort signal somehow didn't propagate, if
+    // the cancel route already wrote `paused` to mem/disk, respect it instead
+    // of clobbering it back to `done`.
+    const current = await getJob(id);
+    if (current?.status === "paused") return;
+
     const enforced = enforceLineLength(result, cfg.maxLineLength);
 
     for (const b of enforced) {
@@ -102,6 +124,16 @@ export async function runJob(id: string, cfg: ModeConfig): Promise<void> {
       b.suspicious = det.suspicious && (!b.fixedLines.length || det.langs.some((l) => l !== "id"));
       b.suspicionReason = det.reason;
     }
+
+    // Final guard right before the terminal write — minimises the race
+    // window between the `paused` check and the `done` write.
+    if (ctl.signal.aborted) {
+      const e = new Error("Aborted");
+      e.name = "AbortError";
+      throw e;
+    }
+    const fresh = await getJob(id);
+    if (fresh?.status === "paused") return;
 
     await saveJob({
       ...job,
