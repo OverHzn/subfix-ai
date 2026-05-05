@@ -12,6 +12,27 @@ const TTL_MIN = Number(process.env.JOB_TTL_MINUTES ?? "120");
 let inited = false;
 const memJobs: Map<string, JobRecord> = new Map();
 const emitters: Map<string, EventEmitter> = new Map();
+/** Serialize disk writes per-job so concurrent patchJob/saveJob calls
+ * (e.g. fire-and-forget patches from onProgress and the final saveJob)
+ * never interleave their fs.writeFile output. */
+const writeQueues: Map<string, Promise<void>> = new Map();
+
+async function writeFileAtomic(target: string, contents: string): Promise<void> {
+  // Same-directory tmp file + rename = atomic on POSIX, so partial writes
+  // never become visible to concurrent readers.
+  const tmp = `${target}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
+  await fs.writeFile(tmp, contents, "utf8");
+  try {
+    await fs.rename(tmp, target);
+  } catch (e) {
+    try {
+      await fs.unlink(tmp);
+    } catch {
+      // ignore
+    }
+    throw e;
+  }
+}
 
 async function ensureInit() {
   if (inited) return;
@@ -51,16 +72,23 @@ export function getEmitter(jobId: string): EventEmitter {
 export async function saveJob(job: JobRecord): Promise<void> {
   await ensureInit();
   job.updatedAt = Date.now();
+  // Update the in-memory cache first so subsequent reads see the new state
+  // immediately even if the queued disk write hasn't drained yet.
   memJobs.set(job.id, job);
-  try {
-    await fs.writeFile(
-      path.join(JOBS_DIR, `${job.id}.json`),
-      JSON.stringify(job),
-      "utf8"
-    );
-  } catch (e) {
-    console.warn("[jobs] failed to persist job", job.id, (e as Error).message);
-  }
+  const target = path.join(JOBS_DIR, `${job.id}.json`);
+  const contents = JSON.stringify(job);
+  // Chain this write onto any in-flight write for the same job.
+  const prev = writeQueues.get(job.id) ?? Promise.resolve();
+  const next = prev
+    .catch(() => undefined)
+    .then(() => writeFileAtomic(target, contents))
+    .catch((e) => {
+      console.warn("[jobs] failed to persist job", job.id, (e as Error).message);
+    });
+  writeQueues.set(job.id, next);
+  await next;
+  // Drop completed queue entry so the map doesn't grow unbounded.
+  if (writeQueues.get(job.id) === next) writeQueues.delete(job.id);
   getEmitter(job.id).emit("update", job);
 }
 
