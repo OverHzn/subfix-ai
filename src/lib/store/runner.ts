@@ -7,6 +7,12 @@ import { enforceLineLength } from "../util/sync";
 import { getJob, patchJob, saveJob, setJobStatus } from "./jobs";
 import type { JobLanguageSummary } from "./types";
 
+function isAbortError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const name = (err as { name?: unknown }).name;
+  return name === "AbortError";
+}
+
 const ACTIVE: Map<string, AbortController> = new Map();
 
 export function isJobActive(id: string): boolean {
@@ -56,14 +62,13 @@ export async function runJob(id: string, cfg: ModeConfig): Promise<void> {
     const maxRetries = Number(process.env.MAX_RETRIES ?? "3");
     const concurrency = Number(process.env.CONCURRENCY ?? "2");
 
-    const result = await processBlocks(job.blocks, {
+    const { blocks: result, totals } = await processBlocks(job.blocks, {
       cfg,
       chunkSize,
       maxRetries,
       concurrency,
       signal: ctl.signal,
       onProgress: (p) => {
-        const repaired = countRepaired(job.blocks, p.processedBlocks);
         patchJob(id, {
           progress: {
             totalBlocks: p.totalBlocks,
@@ -71,7 +76,7 @@ export async function runJob(id: string, cfg: ModeConfig): Promise<void> {
             processedBlocks: p.processedBlocks,
             processedChunks: p.processedChunks,
             failedChunks: p.failedChunks,
-            repairedLines: repaired,
+            repairedLines: p.repairedLines,
             currentChunk: p.currentChunk,
             message: p.message,
           },
@@ -79,8 +84,16 @@ export async function runJob(id: string, cfg: ModeConfig): Promise<void> {
       },
     });
 
+    if (ctl.signal.aborted) {
+      // Defensive: processBlocks already throws AbortError on abort, but if a
+      // future change ever made it return early on abort, this would still
+      // prevent us from clobbering the "paused" status with "done".
+      const e = new Error("Aborted");
+      e.name = "AbortError";
+      throw e;
+    }
+
     const enforced = enforceLineLength(result, cfg.maxLineLength);
-    const repaired = countRepaired(enforced, enforced.length);
 
     for (const b of enforced) {
       const txt = (b.fixedLines.length ? b.fixedLines : b.originalLines).join(" ");
@@ -97,15 +110,17 @@ export async function runJob(id: string, cfg: ModeConfig): Promise<void> {
       languageSummary: summarizeLanguages(enforced),
       updatedAt: Date.now(),
       progress: {
-        ...job.progress,
-        processedBlocks: enforced.length,
-        processedChunks: job.progress.totalChunks,
-        repairedLines: repaired,
+        totalBlocks: totals.totalBlocks,
+        totalChunks: totals.totalChunks,
+        processedBlocks: totals.processedBlocks,
+        processedChunks: totals.processedChunks,
+        failedChunks: totals.failedChunks,
+        repairedLines: totals.repairedLines,
         message: "Done",
       },
     });
   } catch (err) {
-    if ((err as Error).name === "AbortError") {
+    if (isAbortError(err)) {
       await setJobStatus(id, "paused", "Cancelled by user");
     } else {
       await setJobStatus(id, "failed", (err as Error).message);
@@ -113,14 +128,4 @@ export async function runJob(id: string, cfg: ModeConfig): Promise<void> {
   } finally {
     ACTIVE.delete(id);
   }
-}
-
-function countRepaired(blocks: SubtitleBlock[], upTo: number): number {
-  let n = 0;
-  for (let i = 0; i < Math.min(upTo, blocks.length); i++) {
-    if (blocks[i].fixedLines.length && blocks[i].fixedLines.join(" ") !== blocks[i].originalLines.join(" ")) {
-      n++;
-    }
-  }
-  return n;
 }

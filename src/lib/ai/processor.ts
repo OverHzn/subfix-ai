@@ -29,19 +29,42 @@ export interface ProgressEvent {
   processedBlocks: number;
   processedChunks: number;
   failedChunks: number;
+  /** Number of blocks whose fixed text differs from the original so far. */
+  repairedLines: number;
   currentChunk?: number;
   message?: string;
+}
+
+export interface ProcessResult {
+  blocks: SubtitleBlock[];
+  totals: ProgressEvent;
+}
+
+function isAbortError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const name = (err as { name?: unknown }).name;
+  return name === "AbortError";
+}
+
+function blockChanged(orig: SubtitleBlock, fixedLines: string[]): boolean {
+  if (!fixedLines.length) return false;
+  const a = orig.originalLines.join("\n");
+  const b = fixedLines.join("\n");
+  return a !== b;
 }
 
 /**
  * Process a list of subtitle blocks through the AI with chunking, retries,
  * validation and reconciliation. Always returns blocks of equal length to
  * the input - timestamps and numbering are preserved.
+ *
+ * Returns an authoritative `totals` object so the caller doesn't have to
+ * read it back from a (potentially stale) store.
  */
 export async function processBlocks(
   blocks: SubtitleBlock[],
   opts: ProcessOptions
-): Promise<SubtitleBlock[]> {
+): Promise<ProcessResult> {
   const chunkSize = opts.chunkSize ?? 80;
   const maxRetries = opts.maxRetries ?? 3;
   const concurrency = Math.max(1, opts.concurrency ?? 2);
@@ -55,13 +78,27 @@ export async function processBlocks(
     processedBlocks: 0,
     processedChunks: 0,
     failedChunks: 0,
+    repairedLines: 0,
   };
 
   let cursor = 0;
 
+  function recountRepairedFor(chunkIdx: number, chunk: SubtitleBlock[]) {
+    let added = 0;
+    for (let i = 0; i < chunk.length; i++) {
+      const m = merged[chunkIdx * chunkSize + i];
+      if (blockChanged(chunk[i], m.fixedLines)) added++;
+    }
+    totals.repairedLines += added;
+  }
+
   async function worker() {
     while (true) {
-      if (opts.signal?.aborted) return;
+      if (opts.signal?.aborted) {
+        const e = new Error("Aborted");
+        e.name = "AbortError";
+        throw e;
+      }
       const idx = cursor++;
       if (idx >= chunks.length) return;
       const chunk = chunks[idx];
@@ -70,7 +107,11 @@ export async function processBlocks(
       let attempt = 0;
       let ok = false;
       while (attempt < maxRetries && !ok) {
-        if (opts.signal?.aborted) return;
+        if (opts.signal?.aborted) {
+          const e = new Error("Aborted");
+          e.name = "AbortError";
+          throw e;
+        }
         try {
           const stricter = attempt > 0;
           const fixedChunk = await processChunk(chunk, opts.cfg, stricter, opts.signal);
@@ -79,6 +120,7 @@ export async function processBlocks(
           }
           ok = true;
         } catch (err) {
+          if (isAbortError(err)) throw err;
           attempt++;
           if (attempt >= maxRetries) {
             // Fallback: keep original timestamps + cleaned text.
@@ -99,6 +141,7 @@ export async function processBlocks(
           }
         }
       }
+      recountRepairedFor(idx, chunk);
       totals.processedChunks++;
       totals.processedBlocks += chunk.length;
       opts.onProgress?.({ ...totals, currentChunk: idx + 1 });
@@ -108,7 +151,7 @@ export async function processBlocks(
   const workers: Promise<void>[] = [];
   for (let i = 0; i < concurrency; i++) workers.push(worker());
   await Promise.all(workers);
-  return merged;
+  return { blocks: merged, totals };
 }
 
 async function processChunk(
