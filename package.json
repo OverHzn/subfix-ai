@@ -1,0 +1,35 @@
+{
+  "name": "subfix-ai",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SubFix AI - AI-powered subtitle fixer that translates and polishes messy subtitles into natural Indonesian.",
+  "scripts": {
+    "dev": "next dev -p 3000",
+    "build": "next build",
+    "start": "next start -p 3000",
+    "lint": "next lint",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "next": "14.2.35",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "groq-sdk": "0.7.0",
+    "openai": "4.67.3",
+    "clsx": "2.1.1"
+  },
+  "devDependencies": {
+    "@types/node": "20.16.10",
+    "@types/react": "18.3.11",
+    "@types/react-dom": "18.3.0",
+    "autoprefixer": "10.4.20",
+    "eslint": "8.57.1",
+    "eslint-config-next": "14.2.35",
+    "postcss": "8.5.10",
+    "tailwindcss": "3.4.13",
+    "typescript": "5.6.2"
+  },
+  "engines": {
+    "node": ">=18.18"
+  }
+}

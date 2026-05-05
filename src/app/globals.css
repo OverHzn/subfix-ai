@@ -1,0 +1,81 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+}
+
+html,
+body {
+  background: #05060B;
+  color: #E6E9F2;
+  min-height: 100%;
+}
+
+body {
+  background-image:
+    radial-gradient(1200px circle at 0% 0%, rgba(57, 255, 176, 0.07), transparent 40%),
+    radial-gradient(1200px circle at 100% 0%, rgba(57, 182, 255, 0.07), transparent 40%),
+    linear-gradient(to bottom, #05060B 0%, #05060B 100%);
+  font-feature-settings: "ss01", "cv01";
+}
+
+@layer components {
+  .glass {
+    @apply rounded-2xl border border-white/10 bg-white/[0.03] backdrop-blur-xl;
+    box-shadow: 0 1px 0 0 rgba(255, 255, 255, 0.04) inset, 0 16px 40px -20px rgba(0, 0, 0, 0.6);
+  }
+  .glass-strong {
+    @apply rounded-2xl border border-white/10 bg-white/[0.06] backdrop-blur-xl;
+    box-shadow: 0 1px 0 0 rgba(255, 255, 255, 0.06) inset, 0 16px 40px -20px rgba(0, 0, 0, 0.7);
+  }
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-medium transition-all duration-150 disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+  .btn-primary {
+    @apply btn bg-neon-green text-ink-950 hover:bg-neon-green/90 shadow-glow;
+  }
+  .btn-secondary {
+    @apply btn bg-white/5 text-white hover:bg-white/10 border border-white/10;
+  }
+  .btn-ghost {
+    @apply btn bg-transparent text-white/80 hover:bg-white/5;
+  }
+  .btn-danger {
+    @apply btn bg-rose-500/15 text-rose-300 hover:bg-rose-500/25 border border-rose-500/25;
+  }
+  .chip {
+    @apply inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.03] px-2 py-0.5 text-[11px] font-medium text-white/70;
+  }
+  .input {
+    @apply w-full rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2 text-sm text-white placeholder:text-white/30 focus:outline-none focus:ring-1 focus:ring-neon-blue/60 focus:border-neon-blue/40;
+  }
+  .label {
+    @apply text-xs font-medium uppercase tracking-wider text-white/50;
+  }
+  .stat-card {
+    @apply glass-strong p-4;
+  }
+  .accent-text {
+    background: linear-gradient(90deg, #39FFB0, #39B6FF);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
