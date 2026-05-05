@@ -20,3 +20,7 @@ storage/jobs
 storage/exports
 *.tsbuildinfo
 tsconfig.tsbuildinfo
+
+# test plans, screenshots, scratch notes (devin testing artifacts)
+test-plan.md
+screencasts/

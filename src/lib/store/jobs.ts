@@ -10,12 +10,32 @@ const JOBS_DIR = path.join(STORAGE_DIR, "jobs");
 const TTL_MIN = Number(process.env.JOB_TTL_MINUTES ?? "120");
 
 let inited = false;
-const memJobs: Map<string, JobRecord> = new Map();
-const emitters: Map<string, EventEmitter> = new Map();
+// Back the cross-cutting maps on globalThis so that Next.js dev mode
+// on-demand route compilation and HMR don't end up giving different
+// routes different module instances of this file (and therefore
+// different, isolated `memJobs` / `emitters` maps). With globalThis
+// backing, the runner's writes via /api/jobs/upload's module instance
+// are visible to /api/jobs/[jobId] and the SSE events handler.
+declare global {
+  // eslint-disable-next-line no-var
+  var __subfix_mem_jobs__: Map<string, JobRecord> | undefined;
+  // eslint-disable-next-line no-var
+  var __subfix_emitters__: Map<string, EventEmitter> | undefined;
+  // eslint-disable-next-line no-var
+  var __subfix_write_queues__: Map<string, Promise<void>> | undefined;
+}
+const memJobs: Map<string, JobRecord> =
+  globalThis.__subfix_mem_jobs__ ??
+  (globalThis.__subfix_mem_jobs__ = new Map());
+const emitters: Map<string, EventEmitter> =
+  globalThis.__subfix_emitters__ ??
+  (globalThis.__subfix_emitters__ = new Map());
 /** Serialize disk writes per-job so concurrent patchJob/saveJob calls
  * (e.g. fire-and-forget patches from onProgress and the final saveJob)
  * never interleave their fs.writeFile output. */
-const writeQueues: Map<string, Promise<void>> = new Map();
+const writeQueues: Map<string, Promise<void>> =
+  globalThis.__subfix_write_queues__ ??
+  (globalThis.__subfix_write_queues__ = new Map());
 
 async function writeFileAtomic(target: string, contents: string): Promise<void> {
   // Same-directory tmp file + rename = atomic on POSIX, so partial writes
@@ -95,14 +115,21 @@ export async function saveJob(job: JobRecord): Promise<void> {
 export async function getJob(id: string): Promise<JobRecord | null> {
   await ensureInit();
   const cached = memJobs.get(id);
-  if (cached) return cached;
+  // Disk is the source of truth. The in-memory `memJobs` map is per
+  // module-instance, and Next.js dev mode (on-demand route compilation,
+  // HMR) can give different routes different module instances of this
+  // file — meaning the runner's `saveJob` populates one memJobs while
+  // a later GET handler reads from a different (stale) memJobs. To stay
+  // correct under those conditions, prefer the disk file whenever it
+  // exists, and only fall back to the cache if the file isn't there
+  // (e.g. it was deleted by the TTL sweep but the runner still holds it).
   try {
     const raw = await fs.readFile(path.join(JOBS_DIR, `${id}.json`), "utf8");
     const job = JSON.parse(raw) as JobRecord;
     memJobs.set(id, job);
     return job;
   } catch {
-    return null;
+    return cached ?? null;
   }
 }
 
